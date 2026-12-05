@@ -49,3 +49,54 @@ jobs:
             exit 1
           fi
           echo "Scan evaluated $TOTAL rules: ${{ steps.scan.outputs.passed }} passed, ${{ steps.scan.outputs.failed }} failed"
+
+  test-gather-scan:
+    name: Gather with the http provider, then scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        id: scan
+        with:
+          rules: test/rules
+          provider: http
+          provider-config: '{"URL":"https://kexa.io"}'
+          upload-sarif: 'false'
+      - name: Verify
+        run: |
+          test "${{ steps.scan.outputs.total }}" -gt 0
+          test -s "${{ steps.scan.outputs.sarif-file }}"
+
+  test-large-resource:
+    name: Scan a resource file larger than one argument may be
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build a 300 KB resource
+        run: |
+          python3 -c "import json; print(json.dumps({'request': {'url': 'https://kexa.io', 'code': 200, 'certificate': 'present', 'body': 'x' * 300000, 'headers': {'strict-transport-security': 'max-age=31536000', 'x-content-type-options': 'nosniff'}}}))" > big.json
+      - uses: ./
+        id: scan
+        with:
+          rules: test/rules
+          resource-file: big.json
+          output: json
+          upload-sarif: 'false'
+      - name: Verify
+        run: test "${{ steps.scan.outputs.total }}" -gt 0
+
+  test-violations:
+    name: Report violations without failing, on a pinned version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        id: scan
+        with:
+          version: '0.67.0'
+          rules: test/rules
+          resource: '{"request":{"url":"https://example.invalid","code":500}}'
+          upload-sarif: 'false'
+          fail-on-violations: 'false'
+      - name: Verify
+        run: test "${{ steps.scan.outputs.failed }}" -gt 0

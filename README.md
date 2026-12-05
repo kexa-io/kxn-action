@@ -24,6 +24,16 @@ GitHub Action for [kxn](https://github.com/kexa-io/kxn) — scan infrastructure 
     tags: security,cis
 ```
 
+### Gather + Scan (website)
+
+```yaml
+- uses: kexa-io/kxn-action@v1
+  with:
+    rules: ./rules
+    provider: http
+    provider-config: '{"URL":"https://example.com"}'
+```
+
 ### Scan with inline resource data
 
 ```yaml
@@ -47,7 +57,7 @@ GitHub Action for [kxn](https://github.com/kexa-io/kxn) — scan infrastructure 
 
 | Input | Description | Default |
 |-------|-------------|---------|
-| `version` | kxn version | `latest` |
+| `version` | kxn release (`0.67.0` or `v0.67.0`) | `latest` |
 | `rules` | Rules directory/file | `./rules` |
 | `resource` | Inline JSON resource data | |
 | `resource-file` | Path to JSON resource file | |
@@ -72,6 +82,12 @@ GitHub Action for [kxn](https://github.com/kexa-io/kxn) — scan infrastructure 
 | `passed` | Rules passed |
 | `failed` | Rules failed |
 | `sarif-file` | SARIF file path |
+
+## How it works
+
+1. Installs the kxn binary from the [kexa-io/kxn releases](https://github.com/kexa-io/kxn/releases) and checks its SHA-256 against the release's `checksums.txt`. Linux and macOS runners, x86_64 and arm64.
+2. With `provider`, runs `kxn gather` and writes the resources to a file.
+3. Runs `kxn scan` with the resources on stdin, so documents of any size work, and writes a summary table to the job summary.
 
 ## SARIF + GitHub Security
 

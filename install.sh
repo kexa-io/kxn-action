@@ -1,57 +1,62 @@
 #!/bin/bash
+# Install the kxn binary from the kexa-io/kxn GitHub releases and verify its
+# SHA-256 against the release's checksums.txt.
 set -euo pipefail
 
 VERSION="${KXN_VERSION:-latest}"
+REPO="kexa-io/kxn"
 
-# Use GITHUB_TOKEN if available (avoids API rate limits)
-AUTH_HEADER=""
+# GITHUB_TOKEN avoids the anonymous API rate limit.
+AUTH=()
 if [ -n "${GITHUB_TOKEN:-}" ]; then
-  AUTH_HEADER="Authorization: token $GITHUB_TOKEN"
+  AUTH=(-H "Authorization: Bearer $GITHUB_TOKEN")
 fi
 
-# Detect OS and architecture
-OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-ARCH=$(uname -m)
-
-case "$OS" in
-  linux)  TARGET_OS="unknown-linux-gnu" ;;
-  darwin) TARGET_OS="apple-darwin" ;;
-  *)      echo "::error::Unsupported OS: $OS"; exit 1 ;;
+case "$(uname -s)" in
+  Linux)  TARGET_OS="unknown-linux-gnu" ;;
+  Darwin) TARGET_OS="apple-darwin" ;;
+  *)      echo "::error::Unsupported OS: $(uname -s) (use a Linux or macOS runner)"; exit 1 ;;
 esac
 
-case "$ARCH" in
-  x86_64|amd64) TARGET_ARCH="x86_64" ;;
+case "$(uname -m)" in
+  x86_64|amd64)  TARGET_ARCH="x86_64" ;;
   aarch64|arm64) TARGET_ARCH="aarch64" ;;
-  *)             echo "::error::Unsupported arch: $ARCH"; exit 1 ;;
+  *)             echo "::error::Unsupported architecture: $(uname -m)"; exit 1 ;;
 esac
 
-TARGET="${TARGET_ARCH}-${TARGET_OS}"
-
-# Resolve latest version from homebrew-tap releases (public)
 if [ "$VERSION" = "latest" ]; then
-  RELEASE_JSON=$(curl -sSL ${AUTH_HEADER:+-H "$AUTH_HEADER"} "https://api.github.com/repos/kexa-io/homebrew-tap/releases/latest" || true)
-  VERSION=$(echo "$RELEASE_JSON" | grep '"tag_name"' | head -1 | sed 's/.*"tag_name": *"\([^"]*\)".*/\1/' || true)
+  VERSION=$(curl -fsSL "${AUTH[@]}" "https://api.github.com/repos/$REPO/releases/latest" | jq -r '.tag_name // empty')
   if [ -z "$VERSION" ]; then
-    echo "::error::Failed to resolve latest kxn version. API response:"
-    echo "$RELEASE_JSON" | head -5
+    echo "::error::Could not resolve the latest kxn release"
     exit 1
   fi
 fi
+# Accept "0.67.0" as well as "v0.67.0".
+case "$VERSION" in v*) ;; *) VERSION="v$VERSION" ;; esac
 
-ASSET="kxn-${TARGET}.tar.gz"
-DOWNLOAD_URL="https://github.com/kexa-io/homebrew-tap/releases/download/${VERSION}/${ASSET}"
+ASSET="kxn-${TARGET_ARCH}-${TARGET_OS}.tar.gz"
+BASE="https://github.com/$REPO/releases/download/$VERSION"
+WORK=$(mktemp -d)
+trap 'rm -r "$WORK"' EXIT
 
-echo "Installing kxn ${VERSION} for ${TARGET}..."
+echo "Installing kxn $VERSION ($ASSET)"
+curl -fsSL "$BASE/$ASSET" -o "$WORK/$ASSET" || { echo "::error::Download failed: $BASE/$ASSET"; exit 1; }
+curl -fsSL "$BASE/checksums.txt" -o "$WORK/checksums.txt" || { echo "::error::Download failed: $BASE/checksums.txt"; exit 1; }
 
-curl -sSL "$DOWNLOAD_URL" -o "/tmp/${ASSET}" || {
-  echo "::error::Failed to download ${DOWNLOAD_URL}"
+EXPECTED=$(awk -v f="$ASSET" '$2 == f { print $1 }' "$WORK/checksums.txt")
+if command -v sha256sum >/dev/null; then
+  ACTUAL=$(sha256sum "$WORK/$ASSET" | awk '{ print $1 }')
+else
+  ACTUAL=$(shasum -a 256 "$WORK/$ASSET" | awk '{ print $1 }')
+fi
+if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
+  echo "::error::Checksum mismatch for $ASSET (expected '${EXPECTED:-none}', got '$ACTUAL')"
   exit 1
-}
+fi
 
-tar xzf "/tmp/${ASSET}" -C /tmp/
-chmod +x /tmp/kxn
-
-# Install to PATH
-sudo mv /tmp/kxn /usr/local/bin/kxn || mv /tmp/kxn "${HOME}/.local/bin/kxn"
-
-echo "kxn $(kxn --version) installed successfully"
+tar -xzf "$WORK/$ASSET" -C "$WORK"
+BIN_DIR="${RUNNER_TOOL_CACHE:-$HOME/.local}/kxn/$VERSION/bin"
+mkdir -p "$BIN_DIR"
+install -m 0755 "$WORK/kxn" "$BIN_DIR/kxn"
+echo "$BIN_DIR" >> "$GITHUB_PATH"
+echo "$("$BIN_DIR/kxn" --version) installed"
